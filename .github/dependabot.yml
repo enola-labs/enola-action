@@ -9,6 +9,10 @@ updates:
       # breaks until ncc supports it or the build moves off ncc.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # Node types track the action runtime (runs.using: node24). The runner has no
+      # node26 yet; bump runtime, types and CI node-version together when it does.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
