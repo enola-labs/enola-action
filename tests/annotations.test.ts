@@ -1,9 +1,13 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const core = vi.hoisted(() => ({ error: vi.fn(), warning: vi.fn(), notice: vi.fn() }));
 vi.mock("@actions/core", () => core);
 
 import { annotate } from "../src/report/annotations.js";
+import { toSarif } from "../src/report/sarif.js";
 import { Verdict } from "../src/core/types.js";
 
 function verdict(overrides: Partial<Verdict>): Verdict {
@@ -156,5 +160,87 @@ describe("annotate", () => {
     expect(core.warning).toHaveBeenCalledWith(
       expect.stringContaining("Partial verdict: only producers present in BOTH snapshots were graded"),
     );
+  });
+
+  // With working-directory, enola indexes a directory below the repository and its paths
+  // are relative to that directory. GitHub resolves an annotation's file against the
+  // repository, so the path has to name the directory too, or it lands on no file.
+  describe("under a working-directory", () => {
+    function workspace(): { repo: string; web: string } {
+      const repo = mkdtempSync(path.join(os.tmpdir(), "enola-action-wd-"));
+      const web = path.join(repo, "web");
+      mkdirSync(path.join(web, "src", "api"), { recursive: true });
+      writeFileSync(path.join(web, "src", "api", "http.ts"), "export {};\n");
+      return { repo, web };
+    }
+    const failing = verdict({
+      status: "regression",
+      failures: [
+        { title: "Layer violation", source: "layers", confidence: 1, location: { file: "src/api/http.ts", line: 1 } },
+        { title: "Gone", source: "unused-routes", confidence: 1, location: { file: "src/api/removed.ts", line: 9 } },
+      ],
+    });
+
+    it("annotates paths relative to the repository", () => {
+      const { repo, web } = workspace();
+      annotate(failing, web, repo);
+      expect(core.error).toHaveBeenCalledWith(
+        expect.stringContaining("Layer violation"),
+        expect.objectContaining({ file: "web/src/api/http.ts" }),
+      );
+      // A line the change removed is still in the directory enola indexed.
+      expect(core.error).toHaveBeenCalledWith(
+        expect.stringContaining("Gone"),
+        expect.objectContaining({ file: "web/src/api/removed.ts" }),
+      );
+    });
+
+    it("writes SARIF with the same paths", () => {
+      const { repo, web } = workspace();
+      const uris = JSON.parse(toSarif(failing, "0.5.9", web, repo)).runs[0].results.map(
+        (r: { locations: { physicalLocation: { artifactLocation: { uri: string } } }[] }) =>
+          r.locations[0].physicalLocation.artifactLocation.uri,
+      );
+      expect(uris).toEqual(["web/src/api/http.ts", "web/src/api/removed.ts"]);
+    });
+
+    // An enola that prefixes the repository label names a deleted file `web/src/...`
+    // already; the label is the directory, so it must not be prefixed twice.
+    it("does not prefix a path that already names the directory", () => {
+      const { repo, web } = workspace();
+      annotate(
+        verdict({
+          status: "regression",
+          failures: [
+            { title: "Here", source: "layers", confidence: 1, location: { file: "web/src/api/http.ts", line: 1 } },
+            { title: "Gone", source: "layers", confidence: 1, location: { file: "web/src/api/removed.ts", line: 2 } },
+          ],
+        }),
+        web,
+        repo,
+      );
+      expect(core.error).toHaveBeenCalledWith(expect.stringContaining("Here"), expect.objectContaining({ file: "web/src/api/http.ts" }));
+      expect(core.error).toHaveBeenCalledWith(expect.stringContaining("Gone"), expect.objectContaining({ file: "web/src/api/removed.ts" }));
+    });
+
+    it("leaves an absolute path as recorded", () => {
+      const { repo, web } = workspace();
+      const abs = path.join(web, "src", "api", "http.ts");
+      annotate(
+        verdict({ status: "regression", failures: [{ title: "Abs", source: "layers", confidence: 1, location: { file: abs, line: 1 } }] }),
+        web,
+        repo,
+      );
+      expect(core.error).toHaveBeenCalledWith(expect.stringContaining("Abs"), expect.objectContaining({ file: abs }));
+    });
+
+    it("leaves paths alone when the working-directory is the repository", () => {
+      const { web } = workspace();
+      annotate(failing, web, web);
+      expect(core.error).toHaveBeenCalledWith(
+        expect.stringContaining("Layer violation"),
+        expect.objectContaining({ file: "src/api/http.ts" }),
+      );
+    });
   });
 });

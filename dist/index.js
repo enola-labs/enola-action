@@ -34971,9 +34971,30 @@ function placeOf(finding) {
 // prefixes removed when the rest resolves on disk, and the file as recorded otherwise.
 // A wrong guess here pins a finding to a file the reviewer does not have, so the guess
 // is only made when the filesystem confirms it.
-function hostPath(file, root) {
+//
+// enola's paths are relative to the directory it indexed (root). The host resolves a
+// path against the repository (workspace), so when root is a working-directory below
+// it, the path gains that directory: `src/api/http.ts` in `web` is `web/src/api/http.ts`.
+function hostPath(file, root, workspace) {
     if (!root)
         return file;
+    const found = snapshotPath(file, root);
+    if (!workspace || external_node_path_default().isAbsolute(file))
+        return found ?? file;
+    const dir = external_node_path_default().relative(workspace, root);
+    if (!dir || dir.startsWith("..") || external_node_path_default().isAbsolute(dir))
+        return found ?? file;
+    const prefix = dir.split((external_node_path_default()).sep).join("/");
+    // A file the change deleted cannot be confirmed on disk. If its path already starts
+    // with the directory, it is the repository label a union snapshot prefixes, which
+    // here names that same directory: prefixing it again would name no file.
+    if (found === undefined && file.startsWith(`${prefix}/`))
+        return file;
+    return external_node_path_default().posix.join(prefix, found ?? file);
+}
+// The path relative to root that exists on disk: as recorded, or with the repository
+// label a union snapshot prefixes removed. Undefined when neither exists.
+function snapshotPath(file, root) {
     if ((0,external_node_fs_namespaceObject.existsSync)(external_node_path_default().join(root, file)))
         return file;
     const cut = file.indexOf("/");
@@ -34982,7 +35003,7 @@ function hostPath(file, root) {
         if ((0,external_node_fs_namespaceObject.existsSync)(external_node_path_default().join(root, rest)))
             return rest;
     }
-    return file;
+    return undefined;
 }
 // What the policy did with a finding's explainer: fail, warn (a fail-on explainer under
 // warn-only), or report.
@@ -35063,11 +35084,11 @@ function plural(n, one, many) {
 
 
 const LIMIT = 10;
-function properties(placement, root) {
+function properties(placement, root, workspace) {
     const at = placement.at;
     return {
         title: `Enola: ${ruleOf(placement.finding)}`,
-        file: at?.file ? hostPath(at.file, root) : undefined,
+        file: at?.file ? hostPath(at.file, root, workspace) : undefined,
         startLine: at?.line,
         endLine: at?.end_line || at?.line,
         startColumn: at?.line ? at.column : undefined,
@@ -35099,8 +35120,9 @@ function message(placement) {
 //
 // `root` is the checked-out directory the verdict was computed in. It is what lets a
 // repository-prefixed path from a union snapshot resolve to a file the host can open;
-// without it the path is used exactly as recorded, never guessed at.
-function annotate(verdict, root) {
+// without it the path is used exactly as recorded, never guessed at. `workspace` is the
+// repository root the host resolves paths against, when `root` is a directory below it.
+function annotate(verdict, root, workspace) {
     const shown = { [LEVEL_ERROR]: 0, [LEVEL_WARNING]: 0 };
     const dropped = { [LEVEL_ERROR]: 0, [LEVEL_WARNING]: 0 };
     let unplaced = 0;
@@ -35118,7 +35140,7 @@ function annotate(verdict, root) {
         }
         shown[level]++;
         const emit = level === LEVEL_ERROR ? error : core_warning;
-        emit(message(placement), properties(placement, root));
+        emit(message(placement), properties(placement, root, workspace));
     }
     // A cap that hides findings without saying so reads as "that was all of them".
     for (const [level, count] of Object.entries(dropped)) {
@@ -36848,7 +36870,7 @@ const VERSION = "2.1.0";
 // Names the identity scheme, so a reader that stores fingerprints can tell this one from
 // a later scheme that replaces it.
 const FINGERPRINT_KEY = "enola/v1";
-function toSarif(verdict, enolaVersion, root) {
+function toSarif(verdict, enolaVersion, root, workspace) {
     const places = placements(verdict);
     const reasons = new Map();
     for (const placement of places) {
@@ -36887,7 +36909,7 @@ function toSarif(verdict, enolaVersion, root) {
             if (at.end_column)
                 region.endColumn = at.end_column;
             result.locations = [
-                { physicalLocation: { artifactLocation: { uri: hostPath(at.file, root) }, region } },
+                { physicalLocation: { artifactLocation: { uri: hostPath(at.file, root, workspace) }, region } },
             ];
         }
         const excuse = excuseOf(verdict, placement.bucket.name, placement.finding);
@@ -37150,9 +37172,9 @@ async function run() {
         setOutput("verdict-file", verdictFile);
         logVerdict(verdict);
         if (inputs.annotations)
-            annotate(verdict, headDirectory);
+            annotate(verdict, headDirectory, headRoot);
         if (inputs.sarif) {
-            await external_node_fs_namespaceObject.promises.writeFile(sarifFile, `${toSarif(verdict, installed.version, headDirectory)}\n`, "utf8");
+            await external_node_fs_namespaceObject.promises.writeFile(sarifFile, `${toSarif(verdict, installed.version, headDirectory, headRoot)}\n`, "utf8");
             setOutput("sarif-file", sarifFile);
         }
         if (inputs.summary) {

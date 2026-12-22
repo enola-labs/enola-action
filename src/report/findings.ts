@@ -116,15 +116,34 @@ export function placeOf(finding: Finding): Evidence | undefined {
 // prefixes removed when the rest resolves on disk, and the file as recorded otherwise.
 // A wrong guess here pins a finding to a file the reviewer does not have, so the guess
 // is only made when the filesystem confirms it.
-export function hostPath(file: string, root?: string): string {
+//
+// enola's paths are relative to the directory it indexed (root). The host resolves a
+// path against the repository (workspace), so when root is a working-directory below
+// it, the path gains that directory: `src/api/http.ts` in `web` is `web/src/api/http.ts`.
+export function hostPath(file: string, root?: string, workspace?: string): string {
   if (!root) return file;
+  const found = snapshotPath(file, root);
+  if (!workspace || path.isAbsolute(file)) return found ?? file;
+  const dir = path.relative(workspace, root);
+  if (!dir || dir.startsWith("..") || path.isAbsolute(dir)) return found ?? file;
+  const prefix = dir.split(path.sep).join("/");
+  // A file the change deleted cannot be confirmed on disk. If its path already starts
+  // with the directory, it is the repository label a union snapshot prefixes, which
+  // here names that same directory: prefixing it again would name no file.
+  if (found === undefined && file.startsWith(`${prefix}/`)) return file;
+  return path.posix.join(prefix, found ?? file);
+}
+
+// The path relative to root that exists on disk: as recorded, or with the repository
+// label a union snapshot prefixes removed. Undefined when neither exists.
+function snapshotPath(file: string, root: string): string | undefined {
   if (existsSync(path.join(root, file))) return file;
   const cut = file.indexOf("/");
   if (cut > 0) {
     const rest = file.slice(cut + 1);
     if (existsSync(path.join(root, rest))) return rest;
   }
-  return file;
+  return undefined;
 }
 
 // What the policy did with a finding's explainer: fail, warn (a fail-on explainer under
