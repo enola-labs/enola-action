@@ -111,9 +111,9 @@ export async function run(): Promise<void> {
     core.setOutput("verdict-file", verdictFile);
 
     logVerdict(verdict);
-    if (inputs.annotations) annotate(verdict, headDirectory);
+    if (inputs.annotations) annotate(verdict, headDirectory, headRoot);
     if (inputs.sarif) {
-      await fs.writeFile(sarifFile, `${toSarif(verdict, installed.version, headDirectory)}\n`, "utf8");
+      await fs.writeFile(sarifFile, `${toSarif(verdict, installed.version, headDirectory, headRoot)}\n`, "utf8");
       core.setOutput("sarif-file", sarifFile);
     }
     if (inputs.summary) {

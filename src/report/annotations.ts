@@ -15,11 +15,11 @@ import {
 
 const LIMIT = 10;
 
-function properties(placement: Placement, root?: string): core.AnnotationProperties {
+function properties(placement: Placement, root?: string, workspace?: string): core.AnnotationProperties {
   const at = placement.at;
   return {
     title: `Enola: ${ruleOf(placement.finding)}`,
-    file: at?.file ? hostPath(at.file, root) : undefined,
+    file: at?.file ? hostPath(at.file, root, workspace) : undefined,
     startLine: at?.line,
     endLine: at?.end_line || at?.line,
     startColumn: at?.line ? at.column : undefined,
@@ -51,8 +51,9 @@ function message(placement: Placement): string {
 //
 // `root` is the checked-out directory the verdict was computed in. It is what lets a
 // repository-prefixed path from a union snapshot resolve to a file the host can open;
-// without it the path is used exactly as recorded, never guessed at.
-export function annotate(verdict: Verdict, root?: string): void {
+// without it the path is used exactly as recorded, never guessed at. `workspace` is the
+// repository root the host resolves paths against, when `root` is a directory below it.
+export function annotate(verdict: Verdict, root?: string, workspace?: string): void {
   const shown: Record<string, number> = { [LEVEL_ERROR]: 0, [LEVEL_WARNING]: 0 };
   const dropped: Record<string, number> = { [LEVEL_ERROR]: 0, [LEVEL_WARNING]: 0 };
   let unplaced = 0;
@@ -70,7 +71,7 @@ export function annotate(verdict: Verdict, root?: string): void {
     }
     shown[level]++;
     const emit = level === LEVEL_ERROR ? core.error : core.warning;
-    emit(message(placement), properties(placement, root));
+    emit(message(placement), properties(placement, root, workspace));
   }
 
   // A cap that hides findings without saying so reads as "that was all of them".

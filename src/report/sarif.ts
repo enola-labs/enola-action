@@ -45,7 +45,7 @@ interface SarifResult {
   };
 }
 
-export function toSarif(verdict: Verdict, enolaVersion: string, root?: string): string {
+export function toSarif(verdict: Verdict, enolaVersion: string, root?: string, workspace?: string): string {
   const places = placements(verdict);
 
   const reasons = new Map<string, string>();
@@ -81,7 +81,7 @@ export function toSarif(verdict: Verdict, enolaVersion: string, root?: string): 
       if (at.end_line) region.endLine = at.end_line;
       if (at.end_column) region.endColumn = at.end_column;
       result.locations = [
-        { physicalLocation: { artifactLocation: { uri: hostPath(at.file, root) }, region } },
+        { physicalLocation: { artifactLocation: { uri: hostPath(at.file, root, workspace) }, region } },
       ];
     }
     const excuse = excuseOf(verdict, placement.bucket.name, placement.finding);
